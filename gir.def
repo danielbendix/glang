@@ -1,0 +1,119 @@
+{{
+#include "common.h"
+}}
+
+/// The root type of the hierarchy
+node Value {
+    type: TypeID { get }
+}
+
+// Constants
+node Constant : Value {}
+
+leaf node Local : Value {
+    size: u32 { get }
+    hasAddressTaken: bool = false { get set }
+}
+
+// Instructions
+
+node Instruction : Value {
+    prev: Node*? = nil {}
+    next: Node*? = nil {}
+{{
+    friend class BasicBlock;
+}}
+}
+
+leaf node Call : Instruction {
+    target: (Value | Function)*
+    arguments: Value[] { get }
+}
+
+leaf node TryCall : Instruction {
+    target: (Value | Function)* { get set }
+    arguments: Value[] { get }
+    success: BasicBlock* { get set }
+    failure: BasicBlock* { get set }
+}
+
+// Control flow
+
+node Branch : Instruction {}
+
+leaf node ConditionalBranch : Branch {
+    condition: Value { get }
+    ifTrue: BasicBlock* { get set } 
+    ifFalse: BasicBlock* { get set }
+}
+
+leaf node Jump : Branch {
+    target: BasicBlock* { get set }
+}
+
+// Memory & locals
+
+leaf node Load : Instruction {
+    adress: Value* { get set }
+}
+
+leaf node Store : Instruction {
+    value: Value* { get }
+    address: Value* { get set }
+}
+
+leaf node GetMemberPointer : Instruction {
+    address: Value* { get set }
+    index: u16 { get }
+}
+
+leaf node GetIndexPointer : Instruction {
+    address: Value* { get set }
+    index: Value* { get set }
+}
+
+// Binary operators
+
+node Binary : Instruction {
+    left: Value* { get set }
+    right: Value* { get set }
+}
+
+leaf node Add : Binary {}
+leaf node Sub : Binary {}
+leaf node Mul : Binary {}
+leaf node Div : Binary {}
+leaf node Mod : Binary {}
+leaf node Xor : Binary {}
+leaf node And : Binary {}
+leaf node Or : Binary {}
+
+// Unary operators
+
+node Unary : Instruction {
+    target: Value* { get set }
+}
+
+leaf node Negate : Unary {}
+
+leaf node BitwiseNot : Unary {}
+
+// Intrinsics
+
+node Intrinsic : Instruction {}
+
+leaf node ZExt : Intrinsic {
+    value: Value* { get set }
+}
+
+leaf node SExt : Intrinsic {
+    value: Value* { get set }
+}
+
+leaf node Trunc : Intrinsic {
+    value: Value* { get set }
+}
+
+leaf node Bitcast : Intrinsic {
+    value: Value* { get set }
+}
