@@ -1,5 +1,10 @@
 {{
 #include "common.h"
+#include "type_id.h"
+
+namespace GIR {
+    class Function;
+}
 }}
 
 /// The root type of the hierarchy
@@ -18,8 +23,8 @@ leaf node Local : Value {
 // Instructions
 
 node Instruction : Value {
-    prev: Node*? = nil {}
-    next: Node*? = nil {}
+    prev: Instruction*? = nil {}
+    next: Instruction*? = nil {}
 {{
     friend class BasicBlock;
 }}
@@ -42,7 +47,7 @@ leaf node TryCall : Instruction {
 node Branch : Instruction {}
 
 leaf node ConditionalBranch : Branch {
-    condition: Value { get }
+    condition: Value* { get }
     ifTrue: BasicBlock* { get set } 
     ifFalse: BasicBlock* { get set }
 }

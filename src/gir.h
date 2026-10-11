@@ -1,0 +1,133 @@
+#pragma once
+
+#include "common.h"
+
+namespace GIR {
+    class BasicBlock;
+    class Function;
+
+
+    class Align {
+        u8 alignment;
+
+        Align() : alignment{0} {}
+        Align(u8 alignment) : alignment{u8(alignment + 1)} {}
+    };
+
+}
+
+#include "memory.h"
+
+#include "gir_inc.h"
+
+#include <vector>
+
+namespace GIR {
+    class BasicBlock {
+        Instruction *entry;
+        Instruction *terminator;
+
+        void insertInstructionBefore(Instruction *instruction, Instruction *before) {
+            assert(instruction != nullptr);
+
+            instruction->prev = before->prev;
+            instruction->next = before;
+            if (before->prev) {
+                before->prev->next = instruction;
+            }
+            before->prev = instruction;
+        }
+
+        void insertInstructionAfter(Instruction *instruction, Instruction *after) {
+            assert(instruction != nullptr);
+
+            instruction->next = after->next;
+            instruction->prev = after;
+            if (after->next) {
+                after->next->prev = instruction;
+            }
+            after->next = instruction;
+        }
+
+        friend class Builder;
+    };
+
+    class Function {
+        BumpAllocator allocator;
+        std::vector<BasicBlock *> blocks;
+        std::vector<Local *> locals;
+
+        Function() {}
+
+        friend class Builder;
+    };
+
+    class Builder {
+        BumpAllocator& allocator;
+        Function *function;
+        BasicBlock *block = nullptr;
+        Instruction *previous = nullptr;
+
+        Builder(Function *function) : allocator{function->allocator}, function{function} {}
+
+        void writeInstruction(Instruction *instruction) {
+            if (instruction == nullptr) {
+                block->entry = instruction;
+            } else {
+                block->insertInstructionAfter(instruction, previous);
+            }
+            previous = instruction;
+        }
+
+        Local *addLocal(TypeID type) {
+            Local *local = Local::create(allocator, type, 1);
+            function->locals.push_back(local);
+            return local;
+        }
+
+        ConditionalBranch * NONNULL createConditionalBranch(Value *condition, BasicBlock *ifTrue, BasicBlock *ifFalse) {
+            // TODO: Void type
+            ConditionalBranch *branch = ConditionalBranch::create(allocator, TypeID{0}, condition, ifTrue, ifFalse);
+            writeInstruction(branch);
+            return branch;
+        }
+
+        Jump * NONNULL createJump(BasicBlock *target) {
+            // TODO: Void type
+            Jump *jump = Jump::create(allocator, TypeID{0}, target);
+            writeInstruction(jump);
+            return jump;
+        }
+
+        Load * NONNULL createLoad(Value *address, TypeID type) {
+            // Validate against pointee type.
+            Load *load = Load::create(allocator, type, address);
+            writeInstruction(load);
+            return load;
+        }
+
+        And * NONNULL createAnd(Value *left, Value *right) {
+            assert(left->getType() == right->getType());
+
+            And *and_ = And::create(allocator, left->getType(), left, right);
+            writeInstruction(and_);
+            return and_;
+        }
+
+        Or * NONNULL createOr(Value *left, Value *right) {
+            assert(left->getType() == right->getType());
+
+            Or *or_ = Or::create(allocator, left->getType(), left, right);
+            writeInstruction(or_);
+            return or_;
+        }
+
+        Xor * NONNULL createXor(Value *left, Value *right) {
+            assert(left->getType() == right->getType());
+
+            Xor *xor_ = Xor::create(allocator, TypeID{0}, left, right);
+            writeInstruction(xor_);
+            return xor_;
+        }
+    };
+}
