@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
 
 from data import (
     ArrayType,
@@ -12,7 +11,6 @@ from data import (
     PointerType,
     PointerUnionType,
     Type,
-    TypeKind,
 )
 
 PRIMITIVE_TYPES = {
@@ -37,12 +35,13 @@ PRIMITIVE_TYPES = {
 }
 
 
-@dataclass
+@dataclass(eq=False)
 class ValidatedNode:
     def_: NodeDef
-    parent: Optional[ValidatedNode] = None
-    children: List[ValidatedNode] = field(default_factory=list)
-    leaf_descendants: List[ValidatedNode] = field(default_factory=list)
+    parent: ValidatedNode | None = None
+    children: list[ValidatedNode] = field(default_factory=list)
+    # Leaves in this node's subtree, in Kind order. A leaf lists itself.
+    leaf_descendants: list[ValidatedNode] = field(default_factory=list)
 
     @property
     def name(self) -> str:
@@ -53,163 +52,177 @@ class ValidatedNode:
         return self.def_.is_leaf
 
     @property
-    def fields(self) -> List[FieldDef]:
+    def fields(self) -> list[FieldDef]:
         return self.def_.fields
 
     @property
-    def raw_code_blocks(self) -> List[str]:
+    def raw_code_blocks(self) -> list[str]:
         return self.def_.raw_code_blocks
 
     @property
-    def doc_comments(self) -> List[str]:
+    def doc_comments(self) -> list[str]:
         return self.def_.doc_comments
+
+    @property
+    def ancestors(self) -> list[ValidatedNode]:
+        """Ancestors from the root down to this node's parent."""
+        if self.parent is None:
+            return []
+        return self.parent.ancestors + [self.parent]
+
+    @property
+    def all_fields(self) -> list[FieldDef]:
+        """All fields in inheritance order (root to this node)."""
+        return [f for node in self.ancestors + [self] for f in node.fields]
+
+    @property
+    def constructor_fields(self) -> list[FieldDef]:
+        """All fields, with defaulted fields moved to the end."""
+        all_fields = self.all_fields
+        return [f for f in all_fields if f.default_value is None] + [
+            f for f in all_fields if f.default_value is not None
+        ]
+
+    @property
+    def leaf_range(self) -> tuple[str, str] | None:
+        """(first_leaf_name, last_leaf_name) of the subtree, or None if it has no leaves."""
+        if not self.leaf_descendants:
+            return None
+        return (self.leaf_descendants[0].name, self.leaf_descendants[-1].name)
 
 
 @dataclass
 class ValidatedTree:
     root: ValidatedNode
-    nodes: Dict[str, ValidatedNode]
-    leaf_nodes: List[ValidatedNode]
-    enum_values: Dict[str, int]
-    top_raw_blocks: List[str]
-    external_types: List[str]
+    nodes: dict[str, ValidatedNode]
+    # Depth-first order, so every subtree's leaves are contiguous. A leaf's
+    # index in this list is its Kind value.
+    leaf_nodes: list[ValidatedNode]
+    top_raw_blocks: list[str]
+    external_types: list[str]
 
-    def get_ancestors(self, node: ValidatedNode) -> List[ValidatedNode]:
-        """Returns list of ancestors from root down to node's direct parent."""
-        ancestors = []
-        curr = node.parent
-        while curr is not None:
-            ancestors.append(curr)
-            curr = curr.parent
-        ancestors.reverse()
-        return ancestors
 
-    def get_all_fields(self, node: ValidatedNode) -> List[FieldDef]:
-        """Returns all fields in inheritance order (root to node)."""
-        fields = []
-        for ancestor in self.get_ancestors(node):
-            fields.extend(ancestor.fields)
-        fields.extend(node.fields)
-        return fields
+def _pointee_names(t: Type) -> list[str]:
+    if isinstance(t, PointerType):
+        return [t.pointee.name]
+    if isinstance(t, PointerUnionType):
+        return [nt.name for nt in t.types]
+    if isinstance(t, ArrayType):
+        return _pointee_names(t.element_type)
+    return []
 
-    def get_constructor_fields(self, node: ValidatedNode) -> List[FieldDef]:
-        """Returns all fields sorted: non-defaulted first, defaulted second."""
-        all_fields = self.get_all_fields(node)
-        non_default = [f for f in all_fields if f.default_value is None]
-        with_default = [f for f in all_fields if f.default_value is not None]
-        return non_default + with_default
 
-    def get_leaf_range(self, node: ValidatedNode) -> Optional[Tuple[str, str]]:
-        """Returns (first_leaf_name, last_leaf_name) for node, or None if no leaves."""
-        if node.is_leaf:
-            return (node.name, node.name)
-        if not node.leaf_descendants:
-            return None
-        return (node.leaf_descendants[0].name, node.leaf_descendants[-1].name)
+def _by_value_node_name(t: Type, node_names: dict) -> str | None:
+    """The node type that `t` holds by value, if any."""
+    if isinstance(t, ArrayType):
+        t = t.element_type
+    if isinstance(t, NamedType) and t.name in node_names:
+        return t.name
+    return None
+
+
+def _validate_fields(node: ValidatedNode, node_map: dict[str, ValidatedNode]):
+    inherited = {
+        f.name: ancestor.name for ancestor in node.ancestors for f in ancestor.fields
+    }
+    seen: set[str] = set()
+    for f in node.fields:
+        if f.name in seen:
+            raise ValueError(f"{node.name}.{f.name}: duplicate field name")
+        if f.name in inherited:
+            raise ValueError(
+                f"{node.name}.{f.name}: field is already defined in ancestor "
+                f"'{inherited[f.name]}'"
+            )
+        seen.add(f.name)
+
+        by_value = _by_value_node_name(f.type, node_map)
+        if by_value is not None:
+            raise ValueError(
+                f"{node.name}.{f.name}: node type '{by_value}' cannot be used "
+                f"by value; use '{by_value}*'"
+            )
+
+
+def _collect_leaves(node: ValidatedNode) -> list[ValidatedNode]:
+    if node.is_leaf:
+        node.leaf_descendants = [node]
+    else:
+        node.leaf_descendants = [
+            leaf for child in node.children for leaf in _collect_leaves(child)
+        ]
+    return node.leaf_descendants
+
+
+def _subtree_names(node: ValidatedNode) -> set[str]:
+    names = {node.name}
+    for child in node.children:
+        names |= _subtree_names(child)
+    return names
 
 
 def validate_tree(df: DefinitionFile) -> ValidatedTree:
     if not df.nodes:
         raise ValueError("Definition file does not contain any nodes.")
 
-    # 1. Check duplicate names
-    node_map: Dict[str, ValidatedNode] = {}
-    for node in df.nodes:
-        if node.name in node_map:
-            raise ValueError(f"Duplicate node name: '{node.name}'")
-        node_map[node.name] = ValidatedNode(def_=node)
+    node_map: dict[str, ValidatedNode] = {}
+    for node_def in df.nodes:
+        if node_def.name in node_map:
+            raise ValueError(f"Duplicate node name: '{node_def.name}'")
+        node_map[node_def.name] = ValidatedNode(def_=node_def)
 
-    # 2. Wire parent-child relationships and check parent validity
-    roots: List[ValidatedNode] = []
+    roots: list[ValidatedNode] = []
     for node in node_map.values():
         pname = node.def_.parent_name
         if pname is None:
             roots.append(node)
-        else:
-            if pname not in node_map:
-                raise ValueError(
-                    f"Node '{node.name}' inherits from unknown parent '{pname}'"
-                )
-            parent = node_map[pname]
-            if parent.is_leaf:
-                raise ValueError(
-                    f"Node '{node.name}' cannot derive from leaf node '{parent.name}'"
-                )
-            node.parent = parent
-            parent.children.append(node)
+            continue
+        if pname not in node_map:
+            raise ValueError(
+                f"Node '{node.name}' inherits from unknown parent '{pname}'"
+            )
+        parent = node_map[pname]
+        if parent.is_leaf:
+            raise ValueError(
+                f"Node '{node.name}' cannot derive from leaf node '{parent.name}'"
+            )
+        node.parent = parent
+        parent.children.append(node)
 
     if len(roots) == 0:
         raise ValueError("Cycle detected: No root node found (all nodes have parents).")
     if len(roots) > 1:
         root_names = ", ".join(f"'{r.name}'" for r in roots)
         raise ValueError(f"Multiple root nodes found: {root_names}. Exactly one root is allowed.")
-
     root = roots[0]
 
-    # 3. Verify no cycles by reachable count
-    visited: Set[str] = set()
+    # Every node has at most one parent and there is one root, so the only way
+    # to be unreachable from the root is to sit on (or below) a parent cycle.
+    unreached = sorted(node_map.keys() - _subtree_names(root))
+    if unreached:
+        raise ValueError(
+            f"Cycle detected: nodes not reachable from root '{root.name}': "
+            + ", ".join(f"'{name}'" for name in unreached)
+        )
 
-    def check_cycles(curr: ValidatedNode):
-        if curr.name in visited:
-            raise ValueError(f"Cycle detected involving node '{curr.name}'")
-        visited.add(curr.name)
-        for child in curr.children:
-            check_cycles(child)
+    for node in node_map.values():
+        _validate_fields(node, node_map)
 
-    check_cycles(root)
-    if len(visited) != len(node_map):
-        unreached = set(node_map.keys()) - visited
-        raise ValueError(f"Disconnected nodes found: {', '.join(unreached)}")
+    leaf_nodes = _collect_leaves(root)
 
-    # 4. Leaf ordering via depth-first traversal to ensure contiguous enum ranges
-    leaf_nodes: List[ValidatedNode] = []
-
-    def collect_leaves(curr: ValidatedNode) -> List[ValidatedNode]:
-        if curr.is_leaf:
-            leaf_nodes.append(curr)
-            curr.leaf_descendants = [curr]
-            return [curr]
-
-        leaves: List[ValidatedNode] = []
-        for child in curr.children:
-            leaves.extend(collect_leaves(child))
-        curr.leaf_descendants = leaves
-        return leaves
-
-    collect_leaves(root)
-
-    enum_values: Dict[str, int] = {
-        leaf.name: idx for idx, leaf in enumerate(leaf_nodes)
+    # Pointee types that are neither nodes nor primitives need forward declarations.
+    external_types = {
+        name
+        for node_def in df.nodes
+        for f in node_def.fields
+        for name in _pointee_names(f.type)
+        if name not in node_map and name not in PRIMITIVE_TYPES
     }
-
-    # 5. Collect external types referenced in pointers
-    external_types_set: Set[str] = set()
-
-    def inspect_type(t: Type):
-        if t.kind == TypeKind.POINTER:
-            pt = t  # type: PointerType
-            if isinstance(pt.pointee, NamedType):
-                name = pt.pointee.name
-                if name not in node_map and name not in PRIMITIVE_TYPES:
-                    external_types_set.add(name)
-        elif t.kind == TypeKind.POINTER_UNION:
-            put = t  # type: PointerUnionType
-            for nt in put.types:
-                if nt.name not in node_map and nt.name not in PRIMITIVE_TYPES:
-                    external_types_set.add(nt.name)
-        elif t.kind == TypeKind.ARRAY:
-            at = t  # type: ArrayType
-            inspect_type(at.element_type)
-
-    for node in df.nodes:
-        for f in node.fields:
-            inspect_type(f.type)
 
     return ValidatedTree(
         root=root,
         nodes=node_map,
         leaf_nodes=leaf_nodes,
-        enum_values=enum_values,
         top_raw_blocks=df.top_raw_blocks,
-        external_types=sorted(list(external_types_set)),
+        external_types=sorted(external_types),
     )

@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
 
 import typer
+from lark.exceptions import LarkError
 
 from emit import emit_code
 from parser import parse_definition
@@ -27,7 +27,7 @@ def main(
         dir_okay=False,
         readable=True,
     ),
-    output: Optional[Path] = typer.Option(
+    output: Path | None = typer.Option(
         None,
         "--output",
         "-o",
@@ -51,7 +51,7 @@ def main(
             output.write_text(cpp_code, encoding="utf-8")
         else:
             sys.stdout.write(cpp_code)
-    except Exception as e:
+    except (ValueError, LarkError, OSError) as e:
         typer.secho(f"Error: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
