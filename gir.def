@@ -1,10 +1,6 @@
 {{
 #include "common.h"
 #include "type_id.h"
-
-namespace GIR {
-    class Function;
-}
 }}
 
 /// The root type of the hierarchy
@@ -14,6 +10,19 @@ node Value {
 
 // Constants
 node Constant : Value {}
+
+node BooleanConstant : Constant {}
+leaf node False : BooleanConstant {
+{{
+    friend class GIR::Interner;
+}}
+}
+
+leaf node True : BooleanConstant {
+{{
+    friend class GIR::Interner;
+}}
+}
 
 leaf node Local : Value {
     size: u32 { get }
@@ -32,12 +41,12 @@ node Instruction : Value {
 
 leaf node Call : Instruction {
     target: (Value | Function)*
-    arguments: Value[] { get }
+    arguments: Value*[] { get }
 }
 
 leaf node TryCall : Instruction {
     target: (Value | Function)* { get set }
-    arguments: Value[] { get }
+    arguments: Value*[] { get }
     success: BasicBlock* { get set }
     failure: BasicBlock* { get set }
 }
@@ -56,10 +65,26 @@ leaf node Jump : Branch {
     target: BasicBlock* { get set }
 }
 
+// Phi-like nodes
+
+leaf LogicalAnd : Instruction {
+    /// Coming from the left is always false.
+    leftBlock: BasicBlock* { get set }
+    rightBlock: BasicBlock* { get set }
+    rightValue: Value* { get set }
+}
+
+leaf LogicalAnd : Instruction {
+    /// Coming from the left is always true.
+    leftBlock: BasicBlock* { get set }
+    rightBlock: BasicBlock* { get set }
+    rightValue: Value* { get set }
+}
+
 // Memory & locals
 
 leaf node Load : Instruction {
-    adress: Value* { get set }
+    address: Value* { get set }
 }
 
 leaf node Store : Instruction {

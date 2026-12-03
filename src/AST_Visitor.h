@@ -173,6 +173,50 @@ namespace AST {
 
 namespace AST {
     template <typename Func>
+    auto visitExpression(Expression *expression, Func&& visitor) {
+        using enum Node::Kind;
+        switch (static_cast<Node *>(expression)->kind) {
+            case NK_Expr_Identifier:
+                return std::invoke(visitor, static_cast<Identifier *>(expression));
+            case NK_Expr_Self:
+                return std::invoke(visitor, static_cast<Self *>(expression));
+            case NK_Expr_Literal_Nil:
+                return std::invoke(visitor, static_cast<NilLiteral *>(expression));
+            case NK_Expr_Literal_False:
+            case NK_Expr_Literal_True:
+                return std::invoke(visitor, static_cast<BooleanLiteral *>(expression));
+            case NK_Expr_Literal_Character:
+                return std::invoke(visitor, static_cast<CharacterLiteral *>(expression));
+            case NK_Expr_Literal_String:
+                return std::invoke(visitor, static_cast<StringLiteral *>(expression));
+            case NK_Expr_Literal_Integer:
+                return std::invoke(visitor, static_cast<IntegerLiteral *>(expression));
+            case NK_Expr_Literal_Floating:
+                return std::invoke(visitor, static_cast<FloatingPointLiteral *>(expression));
+            case NK_Expr_Unary:
+                return std::invoke(visitor, static_cast<UnaryExpression *>(expression));
+            case NK_Expr_Binary:
+                return std::invoke(visitor, static_cast<BinaryExpression *>(expression));
+            case NK_Expr_Intrinsic:
+                return std::invoke(visitor, static_cast<IntrinsicExpression *>(expression));
+            case NK_Expr_Call:
+                return std::invoke(visitor, static_cast<CallExpression *>(expression));
+            case NK_Expr_Subscript:
+                return std::invoke(visitor, static_cast<SubscriptExpression *>(expression));
+            case NK_Expr_Initializer:
+                return std::invoke(visitor, static_cast<InitializerExpression *>(expression));
+            case NK_Expr_Member_Access:
+                return std::invoke(visitor, static_cast<MemberAccessExpression *>(expression));
+            case NK_Expr_Inferred_Member_Access:
+                return std::invoke(visitor, static_cast<InferredMemberAccessExpression *>(expression));
+            default:
+                llvm_unreachable("Unsupported expression kind.");
+        }
+    }
+}
+
+namespace AST {
+    template <typename Func>
     auto visitLiteral(Literal& node, Func&& visitor) {
         using enum Node::Kind;
         switch (node.kind) {

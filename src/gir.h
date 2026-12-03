@@ -6,7 +6,6 @@ namespace GIR {
     class BasicBlock;
     class Function;
 
-
     class Align {
         u8 alignment;
 
@@ -14,6 +13,7 @@ namespace GIR {
         Align(u8 alignment) : alignment{u8(alignment + 1)} {}
     };
 
+    class Interner;
 }
 
 #include "memory.h"
@@ -21,6 +21,43 @@ namespace GIR {
 #include "gir_inc.h"
 
 #include <vector>
+
+namespace GIR {
+    namespace detail {
+        template <typename T>
+        struct ValidatePointerVariantMember {
+            static constexpr bool OK = false;
+        };
+
+        template <typename T>
+        struct ValidatePointerVariantMember<T*> {
+            using Type = std::remove_cv_t<T>;
+            static_assert(std::derived_from<Type, GIR::Value>, "Node type must be derived from GIR::Value");
+            static constexpr bool OK = true;
+        };
+
+
+
+    };
+
+    template <typename... Nodes>
+    struct PointerVariant {
+        static_assert(sizeof...(Nodes) > 0, "Cannot make an empty PointerVariant");
+        static_assert((detail::ValidatePointerVariantMember<Nodes>::OK && ...));
+        // TODO: Check that no type derives from another.
+
+    };
+}
+
+namespace GIR {
+    struct Interner {
+        static GIR::True true_;
+        static GIR::True false_;
+    };
+
+    extern GIR::BooleanConstant *trueConstant;
+    extern GIR::BooleanConstant *falseConstant;
+}
 
 namespace GIR {
     class BasicBlock {
@@ -36,6 +73,11 @@ namespace GIR {
                 before->prev->next = instruction;
             }
             before->prev = instruction;
+
+            if (auto *terminator_ = llvm::dyn_cast<Branch>(instruction)) {
+                assert(terminator == nullptr);
+                terminator = terminator_;
+            }
         }
 
         void insertInstructionAfter(Instruction *instruction, Instruction *after) {
@@ -47,6 +89,11 @@ namespace GIR {
                 after->next->prev = instruction;
             }
             after->next = instruction;
+
+            if (auto *terminator_ = llvm::dyn_cast<Branch>(instruction)) {
+                assert(terminator == nullptr);
+                terminator = terminator_;
+            }
         }
 
         friend class Builder;
@@ -67,8 +114,10 @@ namespace GIR {
         Function *function;
         BasicBlock *block = nullptr;
         Instruction *previous = nullptr;
-
+    public:
         Builder(Function *function) : allocator{function->allocator}, function{function} {}
+
+        static constexpr TypeID VOID = SpecialTypes::voidType;
 
         void writeInstruction(Instruction *instruction) {
             if (instruction == nullptr) {
@@ -85,16 +134,20 @@ namespace GIR {
             return local;
         }
 
+        BasicBlock * NONNULL createUnpatchedBlock() {
+            void *space = allocator.allocate<BasicBlock>();
+            auto *block = new(space) BasicBlock();
+            return block;
+        }
+
         ConditionalBranch * NONNULL createConditionalBranch(Value *condition, BasicBlock *ifTrue, BasicBlock *ifFalse) {
-            // TODO: Void type
-            ConditionalBranch *branch = ConditionalBranch::create(allocator, TypeID{0}, condition, ifTrue, ifFalse);
+            ConditionalBranch *branch = ConditionalBranch::create(allocator, VOID, condition, ifTrue, ifFalse);
             writeInstruction(branch);
             return branch;
         }
 
         Jump * NONNULL createJump(BasicBlock *target) {
-            // TODO: Void type
-            Jump *jump = Jump::create(allocator, TypeID{0}, target);
+            Jump *jump = Jump::create(allocator, VOID, target);
             writeInstruction(jump);
             return jump;
         }
@@ -125,9 +178,16 @@ namespace GIR {
         Xor * NONNULL createXor(Value *left, Value *right) {
             assert(left->getType() == right->getType());
 
-            Xor *xor_ = Xor::create(allocator, TypeID{0}, left, right);
+            Xor *xor_ = Xor::create(allocator, left->getType(), left, right);
             writeInstruction(xor_);
             return xor_;
         }
+
+        Negate * NONNULL createNegate(Value *target) {
+            Negate *negate = Negate::create(allocator, target->getType(), target);
+            writeInstruction(negate);
+            return negate;
+        }
     };
+
 }

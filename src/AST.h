@@ -3,9 +3,6 @@
 
 #include "common.h"
 #include "token.h"
-#include "resolution/identifier.h"
-#include "resolution/member.h"
-#include "type.h"
 #include "intrinsic.h"
 #include "memory.h"
 #include "context.h"
@@ -428,19 +425,8 @@ namespace AST {
         template <typename Subclass, typename ReturnType, typename... Args>
         ReturnType acceptVisitor(ExpressionVisitorT<Subclass, ReturnType, Args...>& visitor, Args... args);
 
-        [[nodiscard]]
-        Type *NONNULL getType() const {
-            return type;
-        }
-
-        void setType(Type *NONNULL type) {
-            this->type = type;
-        }
-
     protected:
         using Node::Node;
-
-        Type *NULLABLE type = nullptr;
 
         static bool classof(const Node *NONNULL node) {
             return node->kind >= NK_Expr_Identifier && node->kind <= NK_Expr_Inferred_Member_Access;
@@ -449,8 +435,6 @@ namespace AST {
 
     class Identifier : public Expression {
     protected:
-        IdentifierResolution resolution;
-
         Symbol& name;
 
         Identifier(Token token, Symbol& name) : Expression{NK_Expr_Identifier, token}, name{name} {}
@@ -468,14 +452,6 @@ namespace AST {
 
         const Symbol& getName() const {
             return name;
-        }
-
-        IdentifierResolution getResolution() const {
-            return resolution;
-        }
-
-        void setResolution(IdentifierResolution resolution) {
-            this->resolution = resolution;
         }
 
         static bool classof(const Node *NONNULL node) {
@@ -820,7 +796,6 @@ namespace AST {
     class MemberAccessExpression : public Expression {
         Expression *NONNULL target;
         Symbol& memberName;
-        MemberResolution resolution;
 
     protected:
         MemberAccessExpression(Token token, Expression *NONNULL target, Symbol& member)
@@ -846,14 +821,6 @@ namespace AST {
             return memberName;
         }
 
-        MemberResolution getResolution() const {
-            return resolution;
-        }
-
-        void setResolution(MemberResolution resolution) {
-            this->resolution = resolution;
-        }
-
         static bool classof(const Node *NONNULL node) {
             return node->kind == NK_Expr_Member_Access;
         }
@@ -861,8 +828,6 @@ namespace AST {
 
     class InferredMemberAccessExpression : public Expression {
         Symbol& memberName;
-        MemberResolution resolution;
-        Type *NULLABLE inferredTarget = nullptr;
 
     protected:
         InferredMemberAccessExpression(Token token, Symbol& memberName)
@@ -881,14 +846,6 @@ namespace AST {
 
         const Symbol& getMemberName() const {
             return memberName;
-        }
-
-        const MemberResolution getResolution() const {
-            return resolution;
-        }
-
-        void setResolution(MemberResolution resolution) {
-            this->resolution = std::move(resolution);
         }
 
         static bool classof(const Node *NONNULL node) {
@@ -975,15 +932,6 @@ namespace AST {
             return allocate(allocator, [&](auto space) {
                 return new (space) UnaryExpression{token, op, target};
             });
-        }
-
-        template <Allocator Allocator>
-        static UnaryExpression *NONNULL wrap(Allocator& allocator, Expression& target, UnaryOperator op, Type& type) {
-            auto result = allocate(allocator, [&](auto space) {
-                return new (space) UnaryExpression(target.offset, op, &target);
-            });
-            result->setType(&type);
-            return result;
         }
 
         UnaryOperator getOp() const {
@@ -1167,25 +1115,11 @@ namespace AST {
 
     // Bindings
     class Binding : public Node {
-        Type *NULLABLE type = nullptr;
-
         // TODO: Binding visitor
     protected:
         using Node::Node;
 
     public:
-        void setType(Type *NONNULL type) {
-            this->type = type;
-        }
-
-        Type *NONNULL getType() const {
-            return type;
-        }
-
-        bool hasType() const {
-            return type != nullptr;
-        }
-
         static bool classof(const Node *NONNULL node) {
             return node->kind >= NK_Binding_Identifier && node->kind <= NK_Binding_Identifier;
         }
@@ -1430,6 +1364,10 @@ namespace AST {
         }
 
         size_t getConditionCount() const {
+            return branches.size();
+        }
+
+        size_t getBranchCount() const {
             return branches.size();
         }
 
@@ -1746,7 +1684,6 @@ namespace AST {
         Binding *NONNULL binding;
         TypeNode *NULLABLE typeDeclaration;
         Expression *NULLABLE initial;
-        Type *NULLABLE type = nullptr;
         bool isMutable;
         bool isChecked = false;
 
@@ -1817,14 +1754,6 @@ namespace AST {
 
         TypeNode *NULLABLE getTypeDeclaration() const {
             return typeDeclaration;
-        }
-
-        Type *NONNULL getType() const {
-            return type;
-        }
-
-        void setType(Type& type) {
-            this->type = &type;
         }
 
         static bool classof(const Node *NONNULL node) {

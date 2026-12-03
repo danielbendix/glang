@@ -1,3 +1,5 @@
+#pragma once
+
 #include "common.h"
 #include "layout.h"
 
@@ -7,65 +9,187 @@
 
 #include <cassert>
 #include <concepts>
+#include <bit>
 
 
 enum class TypeTag : u8 {
     Special,        //< Types that are not parametric in any way, and require zero runtime storage.
     Integer,        //< Integral types
     Struct,
+    Enum,
+    Union,
+    PointerInline,  //< Pointer with default alignment, type ID stored inline.
     Pointer,        //< Pointer with default alignment
     AlignedPointer, //< Pointer with non-default alignment.
     Optional,
+    OptionalInline, //< Optional with type ID stored inline.
     Function,
     Array,
     Range,
+    COUNT,
 };
+
+template <TypeTag... TypeTags>
+struct TypeTagSet {};
+
+using AllTypeTags = TypeTagSet<
+    TypeTag::Special,
+    TypeTag::Integer,
+    TypeTag::Struct,
+    TypeTag::Enum,
+    TypeTag::Union,
+    TypeTag::PointerInline,
+    TypeTag::Pointer,
+    TypeTag::AlignedPointer,
+    TypeTag::Optional,
+    TypeTag::OptionalInline,
+    TypeTag::Function,
+    TypeTag::Array,
+    TypeTag::Range
+>;
+
+constexpr u32 TYPE_TAG_BITS = 4;
+
+static_assert(u8(TypeTag::COUNT) <= (1 << TYPE_TAG_BITS));
+
 
 class TypeID {
     using enum TypeTag;
+
+    u32 value_;
 
     static constexpr inline u8 TAG_BITS = 4;
     static constexpr inline u8 TAG_MAX = (1 << TAG_BITS) - 1;
     static constexpr inline u8 INDEX_BITS = 28;
     static constexpr inline u32 INDEX_MAX = (1 << INDEX_BITS) - 1;
 
+    constexpr TypeID(u32 value) : value_{value} {}
+
+public:
+    constexpr TypeTag tag() const {
+        return TypeTag(value_ & TAG_MAX);
+    }
+
+    constexpr u32 index() const {
+        return value_ >> INDEX_BITS;
+    }
+
+    constexpr u32 value() const {
+        return value_;
+    }
+
     static constexpr u32 makeValue(TypeTag tag, u32 index) {
         u8 tagValue = static_cast<u8>(tag);
         assert(tagValue <= TAG_MAX);
         assert(index <= INDEX_MAX);
 
-        return tagValue << INDEX_BITS & index;
-    }
-public:
-    const u32 value;
-
-    constexpr TypeID(TypeTag tag, u32 index) : value{makeValue(tag, index)} {}
-
-    constexpr TypeID(TypeID const& other) : value{other.value} {}
-
-    static TypeID toFunction(u32 index) {
-        return {Function, index};
+        return tagValue | (index << TAG_BITS);
     }
 
-    static TypeID toPointer(u32 index) {
-        return {Pointer, index};
-    }
+    constexpr TypeID(TypeTag tag, u32 index) : value_{makeValue(tag, index)} {}
 
-    constexpr TypeTag tag() const {
-        return TypeTag(value >> INDEX_BITS);
-    }
-
-    constexpr u32 index() const {
-        return value & INDEX_MAX;
-    }
+    constexpr TypeID(TypeID const& other) = default;
 
     friend bool operator==(TypeID lhs, TypeID rhs) {
-        return lhs.value == rhs.value;
+        return lhs.value_ == rhs.value_;
     }
 
     friend bool operator!=(TypeID lhs, TypeID rhs) {
-        return lhs.value != rhs.value;
+        return lhs.value_ != rhs.value_;
     }
+
+    template <TypeTag Tag>
+    friend class TypeTagTraits;
+
+    friend struct OptionalDiscriminant<TypeID>;
+};
+
+template <TypeTag Tag>
+struct TypeTagTraits;
+
+namespace SpecialTypes {
+    constexpr u8 FP_BIT = 1 << 4;
+    
+    enum Tag : u8 {
+        Void = 0, 
+        Bool = 1,
+        Byte = 2,
+        
+        FP_Half     = FP_BIT + 0,  //< Half-prevision floating-point.
+        FP_Single   = FP_BIT + 1,  //< Single-precision floating-point.
+        FP_Double   = FP_BIT + 2,  //< Double-precision floating-point.
+        FP_Quad     = FP_BIT + 3,  //< Quadruple-precision floating-point.
+        FP_BFloat16 = FP_BIT + 4,  //< Brain floating point.
+    };
+    
+    constexpr TypeID makeTypeID(Tag tag) {
+        return TypeID{TypeTag::Special, u32(tag)};
+    }
+
+    /// Void type. Used when functions return nothing, and as a type erased pointer.
+    constexpr TypeID voidType = makeTypeID(Tag::Void);
+    /// Boolean type. A non-numeric type that represents true or false.
+    constexpr TypeID boolType = makeTypeID(Tag::Bool);
+    /// A special type that represents a byte. This type does not allow any arithmetic,
+    /// but allows loading and storing, and has a well-defined size.
+    constexpr TypeID byteType = makeTypeID(Tag::Byte);
+
+    constexpr bool isFloatingPoint(TypeID typeID) {
+        return (typeID.index() & FP_BIT) != 0;
+    }
+}
+
+//class TypeID2 {
+//    using enum TypeTag;
+//
+//    static constexpr inline u8 TAG_BITS = 4;
+//    static constexpr inline u8 TAG_MAX = (1 << TAG_BITS) - 1;
+//    static constexpr inline u8 INDEX_BITS = 28;
+//    static constexpr inline u32 INDEX_MAX = (1 << INDEX_BITS) - 1;
+//
+//    static constexpr u32 makeValue(TypeTag tag, u32 index) {
+//        u8 tagValue = static_cast<u8>(tag);
+//        assert(tagValue <= TAG_MAX);
+//        assert(index <= INDEX_MAX);
+//
+//        return tagValue << INDEX_BITS & index;
+//    }
+//public:
+//    const u32 value;
+//
+//    constexpr TypeID2(TypeTag tag, u32 index) : value{makeValue(tag, index)} {}
+//
+//    constexpr TypeID2(TypeID2 const& other) : value{other.value} {}
+//
+//    static TypeID2 toFunction(u32 index) {
+//        return {Function, index};
+//    }
+//
+//    static TypeID2 toPointer(u32 index) {
+//        return {Pointer, index};
+//    }
+//
+//    constexpr TypeTag tag() const {
+//        return TypeTag(value >> INDEX_BITS);
+//    }
+//
+//    constexpr u32 index() const {
+//        return value & INDEX_MAX;
+//    }
+//
+//    friend bool operator==(TypeID2 lhs, TypeID2 rhs) {
+//        return lhs.value == rhs.value;
+//    }
+//
+//    friend bool operator!=(TypeID2 lhs, TypeID2 rhs) {
+//        return lhs.value != rhs.value;
+//    }
+//};
+
+template <>
+struct OptionalDiscriminant<TypeID> {
+    using OptionalDiscriminantType = decltype(TypeID::value_);
+    static constexpr size_t OptionalDiscriminantOffset = offsetof(TypeID, value_);
 };
 
 template <typename T>
@@ -73,18 +197,6 @@ concept TypeConcept = requires(T type)
 {
     { T::typeTag } -> std::convertible_to<TypeTag>;
     { type.id() } -> std::convertible_to<TypeID>;
-};
-
-template <>
-struct Optional<TypeID> {
-    TypeID id;
-
-    Optional() : id{TypeTag(0), 0} {}
-    Optional(TypeID id) : id{id} {}
-
-    operator bool() const {
-        return id.value != 0;
-    }
 };
 
 struct OptionalType {
@@ -165,9 +277,9 @@ struct IntegerType {
     const bool isSigned; //< Signedness. Stored as 1 bit.
 
     IntegerType(TypeID id) 
-        : bitWidth{extractBits<0, 16, u16>(id.value)}
-        , index{extractBits<16, 11, u16>(id.value)}
-        , isSigned{extractBits<27, 1, bool>(id.value)} 
+        : bitWidth{extractBits<0, 16, u16>(id.index())}
+        , index{extractBits<16, 11, u16>(id.index())}
+        , isSigned{extractBits<27, 1, bool>(id.index())} 
     {
         assert(id.tag() == TypeTag::Integer);
     }
@@ -186,37 +298,6 @@ struct AlignedPointer {
     uint8_t alignment;
 };
 
-namespace SpecialTypes {
-    constexpr u8 FP_BIT = 1 << 4;
-    
-    enum Tag : u8 {
-        Void = 0, 
-        Bool = 1,
-        Byte = 2,
-        
-        FP_Half     = FP_BIT + 0,  //< Half-prevision floating-point.
-        FP_Single   = FP_BIT + 1,  //< Single-precision floating-point.
-        FP_Double   = FP_BIT + 2,  //< Double-precision floating-point.
-        FP_Quad     = FP_BIT + 3,  //< Quadruple-precision floating-point.
-        FP_BFloat16 = FP_BIT + 4,  //< Brain floating point.
-    };
-    
-    constexpr TypeID makeTypeID(Tag tag) {
-        return TypeID{TypeTag::Special, u32(tag)};
-    }
-
-    /// Void type. Used when functions return nothing, and as a type erased pointer.
-    constexpr TypeID voidType = makeTypeID(Tag::Void);
-    /// Boolean type. A non-numeric type that represents true or false.
-    constexpr TypeID boolType = makeTypeID(Tag::Bool);
-    /// A special type that represents a byte. This type does not allow any arithmetic,
-    /// but allows loading and storing, and has a well-defined size.
-    constexpr TypeID byteType = makeTypeID(Tag::Byte);
-
-    constexpr bool isFloatingPoint(TypeID typeID) {
-        return (typeID.index() & FP_BIT) != 0;
-    }
-}
 
 namespace FPTypes {
     constexpr TypeID halfType       = SpecialTypes::makeTypeID(SpecialTypes::FP_Half);

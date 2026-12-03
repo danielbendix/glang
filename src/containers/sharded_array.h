@@ -5,26 +5,27 @@
 
 #include <mutex>
 #include <atomic>
+#include <bit>
 
 namespace ShardedArrayHelpers {
     template<size_t Size>
     consteval u32 calculateDefaultBlockSize() {
         constexpr u32 MaxItems = 256;
-        constexpr u32 MaxSize = 4096;
+        constexpr u32 MaxSize = 8192;
         if constexpr (Size <= (MaxSize / MaxItems)) {
             return MaxItems;
         } else {
-            // TODO: Consider rounding down to power of two.
-            // Performance will depend on how large blocks are allocated.
-            return MaxSize / Size;
+            constexpr u32 Quotient = MaxSize / Size;
+            constexpr u32 Rounded = std::bit_floor(Quotient);
+            return Rounded;
         }
     }
 
     template <size_t Size>
-    constexpr u32 defaultBlockSize = calculateDefaultBlockSize<Size>();
+    constexpr u32 DefaultBlockSize = calculateDefaultBlockSize<Size>();
 
     template <typename T>
-    constexpr u32 defaultBlockSizeForType = defaultBlockSize<sizeof(T)>;
+    constexpr u32 DefaultBlockSizeForType = DefaultBlockSize<sizeof(T)>;
 };
 
 /**
@@ -37,14 +38,10 @@ namespace ShardedArrayHelpers {
  *   values in the array.
  * - Iteration is possible, but not as trivial as e.g. vector or deque.
  */
-//template <typename T, u32 BlockSize = ShardedArrayHelpers::defaultBlockSizeForType<T>>
+template <typename T, u32 BlockSize = ShardedArrayHelpers::DefaultBlockSizeForType<T>>
 class ShardedArray {
-    using T = u32;
-
-    /// Block size in number of elements
-    static constexpr u32 BlockSize = ShardedArrayHelpers::defaultBlockSizeForType<T>;
-
     static_assert(BlockSize > 0);
+    static_assert(std::popcount(BlockSize) == 1);
 
     u32 blockCount = 0;
     u32 blockCapacity = 0;

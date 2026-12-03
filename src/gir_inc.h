@@ -13,18 +13,17 @@
 #include "type_id.h"
 
 namespace GIR {
-    class Function;
-}
 
-namespace GIR {
+    // Forward declarations of external types
     class BasicBlock;
-}
-
-namespace GIR {
+    class Function;
 
     // Forward declarations
     class Value;
     class Constant;
+    class BooleanConstant;
+    class False;
+    class True;
     class Local;
     class Instruction;
     class Call;
@@ -55,30 +54,32 @@ namespace GIR {
     class Bitcast;
 
     enum class Kind : uint32_t {
-        Local = 0,
-        Call = 1,
-        TryCall = 2,
-        ConditionalBranch = 3,
-        Jump = 4,
-        Load = 5,
-        Store = 6,
-        GetMemberPointer = 7,
-        GetIndexPointer = 8,
-        Add = 9,
-        Sub = 10,
-        Mul = 11,
-        Div = 12,
-        Mod = 13,
-        Xor = 14,
-        And = 15,
-        Or = 16,
-        Negate = 17,
-        BitwiseNot = 18,
-        ZExt = 19,
-        SExt = 20,
-        Trunc = 21,
-        Bitcast = 22,
-        _COUNT = 23,
+        False = 0,
+        True = 1,
+        Local = 2,
+        Call = 3,
+        TryCall = 4,
+        ConditionalBranch = 5,
+        Jump = 6,
+        Load = 7,
+        Store = 8,
+        GetMemberPointer = 9,
+        GetIndexPointer = 10,
+        Add = 11,
+        Sub = 12,
+        Mul = 13,
+        Div = 14,
+        Mod = 15,
+        Xor = 16,
+        And = 17,
+        Or = 18,
+        Negate = 19,
+        BitwiseNot = 20,
+        ZExt = 21,
+        SExt = 22,
+        Trunc = 23,
+        Bitcast = 24,
+        _COUNT = 25,
     };
 
     /// The root type of the hierarchy
@@ -89,7 +90,7 @@ namespace GIR {
         [[nodiscard]] Kind getKind() const { return kind; }
 
         static bool classof(const Value * NONNULL node) {
-            return node->getKind() >= Kind::Local && node->getKind() <= Kind::Bitcast;
+            return node->getKind() >= Kind::False && node->getKind() <= Kind::Bitcast;
         }
 
         [[nodiscard]] TypeID getType() const {
@@ -108,8 +109,7 @@ namespace GIR {
     class Constant : public Value {
     public:
         static bool classof(const Value * NONNULL node) {
-            (void)node;
-            return false; // No leaf nodes defined yet
+            return node->getKind() >= Kind::False && node->getKind() <= Kind::True;
         }
 
     protected:
@@ -118,6 +118,72 @@ namespace GIR {
             TypeID type
         )
             : Value{kind, type} {}
+    };
+
+    class BooleanConstant : public Constant {
+    public:
+        static bool classof(const Value * NONNULL node) {
+            return node->getKind() >= Kind::False && node->getKind() <= Kind::True;
+        }
+
+    protected:
+        BooleanConstant(
+            Kind kind,
+            TypeID type
+        )
+            : Constant{kind, type} {}
+    };
+
+    class False : public BooleanConstant {
+    public:
+        static bool classof(const Value * NONNULL node) {
+            return node->getKind() == Kind::False;
+        }
+
+        template <typename Allocator>
+        static False * NONNULL create(
+            Allocator& allocator,
+            TypeID type
+        ) {
+            return allocate(allocator, [&](auto space) {
+                return new (space) False{type};
+            });
+        }
+
+        // User raw code
+        friend class GIR::Interner;
+
+    protected:
+        False(
+            TypeID type
+        )
+            : BooleanConstant{Kind::False, type} {}
+    };
+
+    class True : public BooleanConstant {
+    public:
+        static bool classof(const Value * NONNULL node) {
+            return node->getKind() == Kind::True;
+        }
+
+        template <typename Allocator>
+        static True * NONNULL create(
+            Allocator& allocator,
+            TypeID type
+        ) {
+            return allocate(allocator, [&](auto space) {
+                return new (space) True{type};
+            });
+        }
+
+        // User raw code
+        friend class GIR::Interner;
+
+    protected:
+        True(
+            TypeID type
+        )
+            : BooleanConstant{Kind::True, type} {}
     };
 
     class Local : public Value {
@@ -192,7 +258,7 @@ namespace GIR {
             Allocator& allocator,
             TypeID type,
             llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target,
-            std::span<Value> arguments,
+            std::span<Value * NONNULL> arguments,
             Instruction * NULLABLE prev = nullptr,
             Instruction * NULLABLE next = nullptr
         ) {
@@ -207,17 +273,17 @@ namespace GIR {
         void setTarget(llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target) {
             this->target = target;
         }
-        [[nodiscard]] std::span<Value> getArguments() const {
+        [[nodiscard]] std::span<Value * NONNULL> getArguments() const {
             return this->arguments;
         }
     protected:
         llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target;
-        std::span<Value> arguments;
+        std::span<Value * NONNULL> arguments;
 
         Call(
             TypeID type,
             llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target,
-            std::span<Value> arguments,
+            std::span<Value * NONNULL> arguments,
             Instruction * NULLABLE prev = nullptr,
             Instruction * NULLABLE next = nullptr
         )
@@ -235,7 +301,7 @@ namespace GIR {
             Allocator& allocator,
             TypeID type,
             llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target,
-            std::span<Value> arguments,
+            std::span<Value * NONNULL> arguments,
             BasicBlock * NONNULL success,
             BasicBlock * NONNULL failure,
             Instruction * NULLABLE prev = nullptr,
@@ -252,7 +318,7 @@ namespace GIR {
         void setTarget(llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target) {
             this->target = target;
         }
-        [[nodiscard]] std::span<Value> getArguments() const {
+        [[nodiscard]] std::span<Value * NONNULL> getArguments() const {
             return this->arguments;
         }
         [[nodiscard]] BasicBlock * NONNULL getSuccess() const {
@@ -269,14 +335,14 @@ namespace GIR {
         }
     protected:
         llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target;
-        std::span<Value> arguments;
+        std::span<Value * NONNULL> arguments;
         BasicBlock * NONNULL success;
         BasicBlock * NONNULL failure;
 
         TryCall(
             TypeID type,
             llvm::PointerUnion<Value * NONNULL, Function * NONNULL> target,
-            std::span<Value> arguments,
+            std::span<Value * NONNULL> arguments,
             BasicBlock * NONNULL success,
             BasicBlock * NONNULL failure,
             Instruction * NULLABLE prev = nullptr,
@@ -400,31 +466,31 @@ namespace GIR {
         static Load * NONNULL create(
             Allocator& allocator,
             TypeID type,
-            Value * NONNULL adress,
+            Value * NONNULL address,
             Instruction * NULLABLE prev = nullptr,
             Instruction * NULLABLE next = nullptr
         ) {
             return allocate(allocator, [&](auto space) {
-                return new (space) Load{type, adress, prev, next};
+                return new (space) Load{type, address, prev, next};
             });
         }
 
-        [[nodiscard]] Value * NONNULL getAdress() const {
-            return this->adress;
+        [[nodiscard]] Value * NONNULL getAddress() const {
+            return this->address;
         }
-        void setAdress(Value * NONNULL adress) {
-            this->adress = adress;
+        void setAddress(Value * NONNULL address) {
+            this->address = address;
         }
     protected:
-        Value * NONNULL adress;
+        Value * NONNULL address;
 
         Load(
             TypeID type,
-            Value * NONNULL adress,
+            Value * NONNULL address,
             Instruction * NULLABLE prev = nullptr,
             Instruction * NULLABLE next = nullptr
         )
-            : Instruction{Kind::Load, type, prev, next}, adress{adress} {}
+            : Instruction{Kind::Load, type, prev, next}, address{address} {}
     };
 
     class Store : public Instruction {
@@ -1090,6 +1156,10 @@ namespace GIR {
     template <typename Func>
     decltype(auto) visit(Value& node, Func&& visitor) {
         switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<True&>(node));
             case Kind::Local:
                 return std::invoke(std::forward<Func>(visitor), static_cast<Local&>(node));
             case Kind::Call:
@@ -1144,6 +1214,10 @@ namespace GIR {
     template <typename Func>
     decltype(auto) visit(const Value& node, Func&& visitor) {
         switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const True&>(node));
             case Kind::Local:
                 return std::invoke(std::forward<Func>(visitor), static_cast<const Local&>(node));
             case Kind::Call:
@@ -1192,6 +1266,54 @@ namespace GIR {
                 return std::invoke(std::forward<Func>(visitor), static_cast<const Bitcast&>(node));
             default:
                 llvm_unreachable("Unknown node kind");
+        }
+    }
+
+    template <typename Func>
+    decltype(auto) visitConstant(Constant& node, Func&& visitor) {
+        switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<True&>(node));
+            default:
+                llvm_unreachable("Unexpected kind for Constant");
+        }
+    }
+
+    template <typename Func>
+    decltype(auto) visitConstant(const Constant& node, Func&& visitor) {
+        switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const True&>(node));
+            default:
+                llvm_unreachable("Unexpected kind for Constant");
+        }
+    }
+
+    template <typename Func>
+    decltype(auto) visitBooleanConstant(BooleanConstant& node, Func&& visitor) {
+        switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<True&>(node));
+            default:
+                llvm_unreachable("Unexpected kind for BooleanConstant");
+        }
+    }
+
+    template <typename Func>
+    decltype(auto) visitBooleanConstant(const BooleanConstant& node, Func&& visitor) {
+        switch (node.getKind()) {
+            case Kind::False:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const False&>(node));
+            case Kind::True:
+                return std::invoke(std::forward<Func>(visitor), static_cast<const True&>(node));
+            default:
+                llvm_unreachable("Unexpected kind for BooleanConstant");
         }
     }
 
@@ -1434,6 +1556,10 @@ namespace GIR {
         public:
             ReturnType visit(Value& node, Args&&... args) {
                 switch (node.getKind()) {
+                    case Kind::False:
+                        return subclass().visitFalse(static_cast<False&>(node), std::forward<Args>(args)...);
+                    case Kind::True:
+                        return subclass().visitTrue(static_cast<True&>(node), std::forward<Args>(args)...);
                     case Kind::Local:
                         return subclass().visitLocal(static_cast<Local&>(node), std::forward<Args>(args)...);
                     case Kind::Call:
@@ -1485,6 +1611,12 @@ namespace GIR {
                 }
             }
 
+            ReturnType visitFalse(False& node, Args&&... args) {
+                return subclass().visitBooleanConstant(node, std::forward<Args>(args)...);
+            }
+            ReturnType visitTrue(True& node, Args&&... args) {
+                return subclass().visitBooleanConstant(node, std::forward<Args>(args)...);
+            }
             ReturnType visitLocal(Local& node, Args&&... args) {
                 return subclass().visitValue(node, std::forward<Args>(args)...);
             }
@@ -1559,6 +1691,9 @@ namespace GIR {
             }
             ReturnType visitConstant(Constant& node, Args&&... args) {
                 return subclass().visitValue(node, std::forward<Args>(args)...);
+            }
+            ReturnType visitBooleanConstant(BooleanConstant& node, Args&&... args) {
+                return subclass().visitConstant(node, std::forward<Args>(args)...);
             }
             ReturnType visitInstruction(Instruction& node, Args&&... args) {
                 return subclass().visitValue(node, std::forward<Args>(args)...);
